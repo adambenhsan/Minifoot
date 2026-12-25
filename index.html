@@ -1,1 +1,138 @@
 
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Mini Foot</title>
+<link rel="manifest" href="manifest.json">
+<link rel="apple-touch-icon" href="icon-192.png">
+<meta name="theme-color" content="#12633f">
+<style>
+:root{color-scheme:light dark;--bg:#eef3ef;--card:#fff;--ink:#10261b;--mute:#5c6f64;--grass:#12633f;--on:#fff}
+@media(prefers-color-scheme:dark){:root{--bg:#0d1a13;--card:#16271d;--ink:#e8f2ec;--mute:#9db3a6;--grass:#5fd39a;--on:#06170e}}
+body{margin:0;background:var(--bg);color:var(--ink);font-family:system-ui,sans-serif}
+main{max-width:34rem;margin:auto;padding:1rem}
+h1{font-size:1.6rem;margin:.2rem 0 1rem;color:var(--grass)}
+nav{display:flex;flex-wrap:wrap;gap:.4rem}
+button,select{font:inherit;padding:.5rem .7rem;border:1px solid var(--grass);border-radius:.4rem;background:var(--card);color:var(--ink)}
+button[aria-pressed=true]{background:var(--grass);color:var(--on)}
+.bar{display:flex;justify-content:space-between;align-items:center;margin:.8rem 0}
+select{width:100%;margin-top:.8rem}
+article{background:var(--card);border-radius:.5rem;padding:.8rem;margin-bottom:.5rem;display:grid;grid-template-columns:1fr auto 1fr;gap:.6rem;align-items:center;text-align:center}
+article b{font-size:1.25rem;color:var(--grass)}
+img{object-fit:contain}
+small{display:block;color:var(--mute)}
+</style>
+</head>
+<body>
+<main>
+<h1>Mini Foot</h1>
+<nav id="leagues"></nav>
+<select id="zone" aria-label="الدولة"></select>
+<div class="bar"><button id="prev">الجولة السابقة</button><span id="round"></span><button id="next">الجولة الجاية</button></div>
+<div id="list" aria-live="polite"></div>
+<small>المعلومات من TheSportsDB (نسخة مجانية، تنجم تكون ناقصة). ثبّت من الموعد في مصدر رسمي.</small>
+</main>
+<script>
+const API="https://www.thesportsdb.com/api/v1/json/123/";
+const LEAGUES=[[4328,"الإنجليزي"],[4335,"الإسباني"],[4332,"الإيطالي"],[4331,"الألماني"],[4334,"الفرنسي"],[4828,"التونسي"],[4829,"المصري"],[4520,"المغربي"],[4668,"السعودي"],[4720,"أبطال إفريقيا"],[4480,"أبطال أوروبا"],[4481,"الدوري الأوروبي"],[4503,"مونديال الأندية"],[4482,"كأس إنجلترا"],[4483,"كأس إسبانيا"],[4484,"كأس فرنسا"]];
+const ZONES=[["","توقيت تليفونك"],["Africa/Tunis","تونس"],["Africa/Algiers","الجزائر"],["Africa/Casablanca","المغرب"],["Africa/Tripoli","ليبيا"],["Africa/Cairo","مصر"],["Asia/Riyadh","السعودية"],["Asia/Qatar","قطر"],["Asia/Dubai","الإمارات"],["Europe/Paris","فرنسا"],["Europe/London","بريطانيا"]];
+const SEASON="2026-2027";
+const $=id=>document.getElementById(id);
+const CUPS=[4720,4480,4481,4503,4482,4483,4484];
+let league=4328,round=null,matches=[],request=0;
+const cache={};
+
+async function get(url){
+  if(!cache[url]){
+    const r=await fetch(API+url);
+    if(!r.ok) throw new Error(r.status);
+    cache[url]=await r.json();
+  }
+  return cache[url];
+}
+function line(parent,tag,text){
+  const e=document.createElement(tag);e.textContent=text;parent.append(e);return e;
+}
+function team(parent,name,badge){
+  const box=line(parent,"span","");
+  if(badge){
+    const img=document.createElement("img");
+    img.src=badge;img.alt="";img.width=img.height=44;
+    img.onerror=()=>img.remove();
+    box.append(img);
+  }
+  line(box,"small",name);
+}
+function draw(){
+  const list=$("list");list.textContent="";
+  $("round").textContent=round?"الجولة "+round:"";
+  if(!matches.length){line(list,"p","ما فمّاش ماتشات متوفّرة. جرّب جولة أخرى.");return}
+  const tz=$("zone").value||undefined;
+  for(const m of matches){
+    let time="—",day=m.dateEvent||"";
+    if(m.strTimestamp&&m.strTime&&m.strTime!=="00:00:00"){
+      const d=new Date(m.strTimestamp.slice(0,19)+"Z");
+      time=d.toLocaleTimeString("ar-TN",{timeZone:tz,hour:"2-digit",minute:"2-digit",hourCycle:"h23"});
+      day=d.toLocaleDateString("ar-TN",{timeZone:tz,weekday:"long",day:"numeric",month:"long"});
+    }
+    const a=line(list,"article","");
+    team(a,m.strHomeTeam,m.strHomeTeamBadge);
+    const mid=line(a,"div","");
+    const played=m.intHomeScore!=null&&m.intHomeScore!=="";
+    line(mid,"b",played?m.intHomeScore+" : "+m.intAwayScore:time).dir="ltr";
+    line(mid,"small",day);
+    team(a,m.strAwayTeam,m.strAwayTeamBadge);
+  }
+}
+async function load(){
+  const mine=++request;
+  $("list").textContent="استنى شوية...";
+  const cup=CUPS.includes(league);
+  document.querySelector(".bar").style.display=cup?"none":"";
+  try{
+    if(cup){
+      round=null;
+      const res=await Promise.all([
+        `eventspastleague.php?id=${league}`,
+        `eventsnextleague.php?id=${league}`,
+        `eventsseason.php?id=${league}&s=${SEASON}`
+      ].map(get));
+      if(mine!==request) return;
+      const all=new Map(res.flatMap(x=>x.events||[]).map(m=>[m.idEvent,m]));
+      matches=[...all.values()].sort((a,b)=>String(b.dateEvent).localeCompare(String(a.dateEvent)));
+      draw();
+      return;
+    }
+    if(!round){
+      const n=await get("eventsnextleague.php?id="+league);
+      if(mine!==request) return;
+      round=Number(n.events?.[0]?.intRound)||1;
+    }
+    const data=await get(`eventsround.php?id=${league}&r=${round}&s=${SEASON}`);
+    if(mine!==request) return;
+    matches=data.events||[];
+    draw();
+  }catch(e){
+    if(mine===request) $("list").textContent="ما نجمناش نجيبو الماتشات. ثبّت من الأنترنات وأعاود بعد دقيقة.";
+  }
+}
+for(const [id,name] of LEAGUES){
+  const b=line($("leagues"),"button",name);
+  b.setAttribute("aria-pressed",id===league);
+  b.onclick=()=>{
+    league=id;round=null;
+    for(const x of $("leagues").children) x.setAttribute("aria-pressed",x===b);
+    load();
+  };
+}
+for(const [v,n] of ZONES) line($("zone"),"option",n).value=v;
+$("zone").onchange=load;
+$("prev").onclick=()=>{ if(round>1){round--;load()} };
+$("next").onclick=()=>{ if(round&&round<38){round++;load()} };
+load();
+if("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(()=>{});
+</script>
+</body>
+</html>
